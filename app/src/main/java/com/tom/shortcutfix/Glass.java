@@ -1,0 +1,201 @@
+package com.tom.shortcutfix;
+
+import android.app.WallpaperManager;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
+import android.os.ParcelFileDescriptor;
+import android.util.DisplayMetrics;
+import android.view.View;
+
+import java.lang.ref.WeakReference;
+
+import de.robv.android.xposed.XposedBridge;
+
+/**
+ * Our own "glass digits": a blurred copy of the lock screen wallpaper drawn only inside the
+ * digit outline, plus a light white tint. Used because One UI 8.0's blur cannot be shaped.
+ */
+final class Glass {
+    private static final String TAG = "[ShortcutFix] ";
+    private static final int SHRINK = 16;          // blurred copy is screen size / 16
+    private static final int BLUR_RADIUS = 4;      // box blur radius on the small copy
+    private static final int BLUR_PASSES = 3;
+    private static final int TINT_ALPHA = 70;      // white overlay inside the digits (0-255)
+
+    private static Bitmap cached;
+    private static int cachedId = -1;
+    private static int cachedWhich = -1;
+    private static int cachedW, cachedH;
+
+    private Glass() {}
+
+    /** Blurred, screen-sized (shrunk) copy of the lock screen wallpaper, or null on failure. */
+    static synchronized Bitmap blurredWallpaper(Context ctx) {
+        try {
+            DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+            int sw = Math.max(1, dm.widthPixels / SHRINK);
+            int sh = Math.max(1, dm.heightPixels / SHRINK);
+            WallpaperManager wm = WallpaperManager.getInstance(ctx);
+
+            int which = WallpaperManager.FLAG_LOCK;
+            int id = wm.getWallpaperId(which);
+            if (id <= 0) {
+                which = WallpaperManager.FLAG_SYSTEM;
+                id = wm.getWallpaperId(which);
+            }
+            if (cached != null && id == cachedId && which == cachedWhich
+                    && cachedW == sw && cachedH == sh) {
+                return cached;
+            }
+
+            ParcelFileDescriptor pfd = wm.getWallpaperFile(which);
+            if (pfd == null && which == WallpaperManager.FLAG_LOCK) {
+                which = WallpaperManager.FLAG_SYSTEM;
+                pfd = wm.getWallpaperFile(which);
+            }
+            if (pfd == null) {
+                XposedBridge.log(TAG + "glass: no wallpaper file");
+                return null;
+            }
+
+            Bitmap src;
+            try {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                BitmapFactory.decodeFileDescriptor(pfd.getFileDescriptor(), null, o);
+                int sample = 1;
+                while (o.outWidth / (sample * 2) >= sw * 2 && o.outHeight / (sample * 2) >= sh * 2) {
+                    sample *= 2;
+                }
+                BitmapFactory.Options o2 = new BitmapFactory.Options();
+                o2.inSampleSize = sample;
+                src = BitmapFactory.decodeFileDescriptor(pfd.getFileDescriptor(), null, o2);
+            } finally {
+                try { pfd.close(); } catch (Throwable ignored) { }
+            }
+            if (src == null) {
+                XposedBridge.log(TAG + "glass: wallpaper decode failed");
+                return null;
+            }
+
+            // Centre-crop the wallpaper to the screen shape, scaled down to the small size.
+            Bitmap small = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888);
+            float scale = Math.max((float) sw / src.getWidth(), (float) sh / src.getHeight());
+            Matrix m = new Matrix();
+            m.postScale(scale, scale);
+            m.postTranslate((sw - src.getWidth() * scale) / 2f, (sh - src.getHeight() * scale) / 2f);
+            Canvas c = new Canvas(small);
+            Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
+            c.drawBitmap(src, m, p);
+            src.recycle();
+
+            int[] px = new int[sw * sh];
+            small.getPixels(px, 0, sw, 0, 0, sw, sh);
+            for (int i = 0; i < BLUR_PASSES; i++) {
+                px = boxBlur(px, sw, sh, BLUR_RADIUS, true);
+                px = boxBlur(px, sw, sh, BLUR_RADIUS, false);
+            }
+            small.setPixels(px, 0, sw, 0, 0, sw, sh);
+
+            cached = small;
+            cachedId = id;
+            cachedWhich = which;
+            cachedW = sw;
+            cachedH = sh;
+            XposedBridge.log(TAG + "glass: blurred wallpaper ready " + sw + "x" + sh + " flag=" + which);
+            return small;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "glass: wallpaper failed: " + t);
+            return null;
+        }
+    }
+
+    private static int[] boxBlur(int[] in, int w, int h, int r, boolean horizontal) {
+        int[] out = new int[in.length];
+        int n = 2 * r + 1;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int a = 0, rr = 0, g = 0, b = 0;
+                for (int k = -r; k <= r; k++) {
+                    int xx = horizontal ? Math.min(w - 1, Math.max(0, x + k)) : x;
+                    int yy = horizontal ? y : Math.min(h - 1, Math.max(0, y + k));
+                    int v = in[yy * w + xx];
+                    a += (v >>> 24) & 0xFF;
+                    rr += (v >> 16) & 0xFF;
+                    g += (v >> 8) & 0xFF;
+                    b += v & 0xFF;
+                }
+                out[y * w + x] = ((a / n) << 24) | ((rr / n) << 16) | ((g / n) << 8) | (b / n);
+            }
+        }
+        return out;
+    }
+
+    /** Draws the blurred wallpaper clipped to the digit path, in screen-aligned coordinates. */
+    static final class GlassDrawable extends Drawable {
+        private final WeakReference<View> view;
+        private final Bitmap blurred;
+        private final int screenW, screenH;
+        private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        private final Paint tint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int[] loc = new int[2];
+        private final Rect dst = new Rect();
+        private Path path;
+        private int alpha = 255;
+
+        GlassDrawable(View v, Bitmap blurred, Path path) {
+            this.view = new WeakReference<>(v);
+            this.blurred = blurred;
+            DisplayMetrics dm = v.getContext().getResources().getDisplayMetrics();
+            this.screenW = dm.widthPixels;
+            this.screenH = dm.heightPixels;
+            this.path = path;
+            ColorMatrix cm = new ColorMatrix();
+            cm.setSaturation(1.15f);
+            ColorMatrix bright = new ColorMatrix(new float[] {
+                    1.12f, 0, 0, 0, 12,
+                    0, 1.12f, 0, 0, 12,
+                    0, 0, 1.12f, 0, 12,
+                    0, 0, 0, 1, 0});
+            cm.postConcat(bright);
+            bmpPaint.setColorFilter(new ColorMatrixColorFilter(cm));
+            tint.setColor(0xFFFFFFFF);
+        }
+
+        void setPath(Path p) {
+            this.path = p;
+            invalidateSelf();
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            View v = view.get();
+            Path p = path;
+            if (v == null || p == null || blurred == null) return;
+            v.getLocationOnScreen(loc);
+            dst.set(-loc[0], -loc[1], screenW - loc[0], screenH - loc[1]);
+            bmpPaint.setAlpha(alpha);
+            tint.setAlpha(TINT_ALPHA * alpha / 255);
+            canvas.save();
+            canvas.clipPath(p);
+            canvas.drawBitmap(blurred, null, dst, bmpPaint);
+            canvas.drawPath(p, tint);
+            canvas.restore();
+        }
+
+        @Override public void setAlpha(int a) { alpha = a; invalidateSelf(); }
+        @Override public void setColorFilter(ColorFilter cf) { }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+}
