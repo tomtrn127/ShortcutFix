@@ -5,7 +5,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
 
-import de.robv.android.xposed.AndroidAppHelper;
+import android.app.AndroidAppHelper;
 import de.robv.android.xposed.XposedBridge;
 
 /** Hook-side reader for the module app's settings (through its content provider). */
