@@ -36,6 +36,7 @@ public class Hook implements IXposedHookLoadPackage {
     private static volatile boolean shadeHooked = false;
     private static volatile boolean clipHooked = false;
     private static final ThreadLocal<Path> LAST_PATH = new ThreadLocal<>();
+    private static final ThreadLocal<Boolean> NATIVE_CLIP = new ThreadLocal<>();
 
     @Override
     public void handleLoadPackage(LoadPackageParam lpparam) {
@@ -125,6 +126,23 @@ public class Hook implements IXposedHookLoadPackage {
                 protected void beforeHookedMethod(MethodHookParam p) {
                     if (p.args.length == 2 && p.args[1] instanceof Path) {
                         LAST_PATH.set(new Path((Path) p.args[1]));
+                        NATIVE_CLIP.remove();
+                        // Look for a clip method under any name (this framework prefixes some with "hidden_").
+                        try {
+                            for (java.lang.reflect.Method m : p.args[0].getClass().getDeclaredMethods()) {
+                                if (m.getName().toLowerCase().contains("clippath")
+                                        && m.getParameterTypes().length == 1
+                                        && m.getParameterTypes()[0] == Path.class) {
+                                    m.setAccessible(true);
+                                    m.invoke(p.args[0], p.args[1]);
+                                    NATIVE_CLIP.set(Boolean.TRUE);
+                                    XposedBridge.log(TAG + "called native clip method " + m.getName());
+                                    break;
+                                }
+                            }
+                        } catch (Throwable t) {
+                            XposedBridge.log(TAG + "native clip call failed: " + t);
+                        }
                     }
                 }
             });
@@ -185,6 +203,7 @@ public class Hook implements IXposedHookLoadPackage {
                 protected void beforeHookedMethod(MethodHookParam param) {
                     Path p = LAST_PATH.get();
                     LAST_PATH.remove();
+                    if (Boolean.TRUE.equals(NATIVE_CLIP.get())) { NATIVE_CLIP.remove(); return; }
                     if (p == null || param.args.length != 1 || param.args[0] == null) return;
                     View v = (View) param.thisObject;
                     if (!isBlurTag(v.getTag())) return;
@@ -214,9 +233,10 @@ public class Hook implements IXposedHookLoadPackage {
     private void logBuilderMethods() {
         try {
             Class<?> b = Class.forName("android.view.SemBlurInfo$Builder");
-            StringBuilder sb = new StringBuilder();
-            for (java.lang.reflect.Method m : b.getDeclaredMethods()) sb.append(m.getName()).append(' ');
-            XposedBridge.log(TAG + "SemBlurInfo.Builder methods: " + sb);
+            for (java.lang.reflect.Method m : b.getDeclaredMethods()) {
+                XposedBridge.log(TAG + "Builder method: " + m.getName()
+                        + java.util.Arrays.toString(m.getParameterTypes()));
+            }
         } catch (Throwable t) {
             XposedBridge.log(TAG + "SemBlurInfo.Builder lookup failed: " + t);
         }
