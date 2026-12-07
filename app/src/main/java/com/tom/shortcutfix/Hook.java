@@ -1,7 +1,12 @@
 package com.tom.shortcutfix;
 
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Outline;
+import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RectF;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
@@ -32,6 +37,10 @@ public class Hook implements IXposedHookLoadPackage {
 
     private static final boolean ENABLE_BLUR_CONTAINER = true;
     private static final boolean ENABLE_CLIP_EXPERIMENT = true;
+    // 8.0 builder has setBackgroundClipRect(int,int,int,int) and setBitmap(Bitmap) instead of a path clip.
+    private static final boolean ENABLE_RECT_CLIP = true;   // limit blur to the clock's bounding box
+    private static final boolean ENABLE_BITMAP_MASK = true; // shape blur with a bitmap of the digits (experimental)
+    private static volatile java.lang.ref.WeakReference<View> lastBox;
 
     private static volatile boolean shadeHooked = false;
     private static volatile boolean clipHooked = false;
@@ -127,6 +136,7 @@ public class Hook implements IXposedHookLoadPackage {
                     if (p.args.length == 2 && p.args[1] instanceof Path) {
                         LAST_PATH.set(new Path((Path) p.args[1]));
                         NATIVE_CLIP.remove();
+                        applyRectAndBitmap(p.args[0], (Path) p.args[1]);
                         // Look for a clip method under any name (this framework prefixes some with "hidden_").
                         try {
                             for (java.lang.reflect.Method m : p.args[0].getClass().getDeclaredMethods()) {
@@ -153,6 +163,49 @@ public class Hook implements IXposedHookLoadPackage {
         }
     }
 
+
+    // Use what this framework's SemBlurInfo.Builder offers instead of setBackgroundClipPath.
+    private static void applyRectAndBitmap(Object builder, Path path) {
+        try {
+            RectF b = new RectF();
+            path.computeBounds(b, true);
+            if (b.isEmpty()) return;
+            Class<?> bc = builder.getClass();
+            boolean did = false;
+            if (ENABLE_RECT_CLIP) {
+                try {
+                    int l = (int) Math.floor(b.left), t = (int) Math.floor(b.top);
+                    int r = (int) Math.ceil(b.right), bt = (int) Math.ceil(b.bottom);
+                    bc.getMethod("setBackgroundClipRect", int.class, int.class, int.class, int.class)
+                            .invoke(builder, l, t, r, bt);
+                    XposedBridge.log(TAG + "setBackgroundClipRect " + l + "," + t + "," + r + "," + bt);
+                    did = true;
+                } catch (Throwable t) {
+                    XposedBridge.log(TAG + "clip rect failed: " + t);
+                }
+            }
+            if (ENABLE_BITMAP_MASK) {
+                try {
+                    View box = lastBox == null ? null : lastBox.get();
+                    int w = box != null && box.getWidth() > 0 ? box.getWidth() : (int) Math.ceil(b.right) + 2;
+                    int h = box != null && box.getHeight() > 0 ? box.getHeight() : (int) Math.ceil(b.bottom) + 2;
+                    Bitmap bm = Bitmap.createBitmap(Math.max(w, 1), Math.max(h, 1), Bitmap.Config.ARGB_8888);
+                    Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    paint.setColor(Color.WHITE);
+                    new Canvas(bm).drawPath(path, paint);
+                    bc.getMethod("setBitmap", Bitmap.class).invoke(builder, bm);
+                    XposedBridge.log(TAG + "setBitmap mask " + w + "x" + h);
+                    did = true;
+                } catch (Throwable t) {
+                    XposedBridge.log(TAG + "bitmap mask failed: " + t);
+                }
+            }
+            if (did) NATIVE_CLIP.set(Boolean.TRUE);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "rect/bitmap clip failed: " + t);
+        }
+    }
+
     // ---- blur container ----
     private static boolean isBlurTag(Object tag) {
         return "lock_clock_blur".equals(tag) || "lock_clock_blur_on_lockeditor".equals(tag)
@@ -164,9 +217,14 @@ public class Hook implements IXposedHookLoadPackage {
             XposedBridge.hookAllMethods(View.class, "findViewWithTag", new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
-                    if (param.getResult() != null || param.args.length != 1) return;
+                    if (param.args.length != 1) return;
                     Object tag = param.args[0];
                     if (!isBlurTag(tag)) return;
+                    if (param.getResult() != null) {
+                        if (param.getResult() instanceof View)
+                            lastBox = new java.lang.ref.WeakReference<>((View) param.getResult());
+                        return;
+                    }
                     if (!(param.thisObject instanceof FrameLayout)) {
                         XposedBridge.log(TAG + "blur container: root is "
                                 + param.thisObject.getClass().getName() + ", not a FrameLayout");
@@ -182,6 +240,7 @@ public class Hook implements IXposedHookLoadPackage {
                         root.addView(box, 0, new ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT));
+                        lastBox = new java.lang.ref.WeakReference<>(box);
                         param.setResult(box);
                         XposedBridge.log(TAG + "created blur container '" + tag + "'");
                     } catch (Throwable t) {
