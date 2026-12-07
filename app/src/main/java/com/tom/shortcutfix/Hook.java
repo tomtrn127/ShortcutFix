@@ -39,7 +39,7 @@ public class Hook implements IXposedHookLoadPackage {
     private static final boolean ENABLE_CLIP_EXPERIMENT = true;
     // 8.0 builder has setBackgroundClipRect(int,int,int,int) and setBitmap(Bitmap) instead of a path clip.
     private static final boolean ENABLE_RECT_CLIP = true;   // limit blur to the clock's bounding box
-    private static final boolean ENABLE_BITMAP_MASK = true; // shape blur with a bitmap of the digits (experimental)
+    private static final boolean ENABLE_BITMAP_MASK = false; // shape blur with a bitmap of the digits (experimental)
     private static volatile java.lang.ref.WeakReference<View> lastBox;
 
     private static volatile boolean shadeHooked = false;
