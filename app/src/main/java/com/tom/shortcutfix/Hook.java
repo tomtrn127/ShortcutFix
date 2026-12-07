@@ -39,7 +39,7 @@ public class Hook implements IXposedHookLoadPackage {
     private static final boolean ENABLE_CLIP_EXPERIMENT = true;
     // 8.0 builder has setBackgroundClipRect(int,int,int,int) and setBitmap(Bitmap) instead of a path clip.
     private static final boolean ENABLE_RECT_CLIP = true;   // limit blur to the clock's bounding box
-    private static final boolean ENABLE_BITMAP_MASK = false; // shape blur with a bitmap of the digits (experimental)
+    private static final boolean ENABLE_BITMAP_MASK = true;  // shape blur with a bitmap of the digits (experimental)
     private static volatile java.lang.ref.WeakReference<View> lastBox;
 
     private static volatile boolean shadeHooked = false;
@@ -186,13 +186,16 @@ public class Hook implements IXposedHookLoadPackage {
             }
             if (ENABLE_BITMAP_MASK) {
                 try {
-                    View box = lastBox == null ? null : lastBox.get();
-                    int w = box != null && box.getWidth() > 0 ? box.getWidth() : (int) Math.ceil(b.right) + 2;
-                    int h = box != null && box.getHeight() > 0 ? box.getHeight() : (int) Math.ceil(b.bottom) + 2;
+                    // Bitmap sized exactly to the clip rectangle, digits drawn relative to its top-left.
+                    int l = (int) Math.floor(b.left), t = (int) Math.floor(b.top);
+                    int w = (int) Math.ceil(b.right) - l;
+                    int h = (int) Math.ceil(b.bottom) - t;
                     Bitmap bm = Bitmap.createBitmap(Math.max(w, 1), Math.max(h, 1), Bitmap.Config.ARGB_8888);
                     Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
                     paint.setColor(Color.WHITE);
-                    new Canvas(bm).drawPath(path, paint);
+                    Path shifted = new Path(path);
+                    shifted.offset(-l, -t);
+                    new Canvas(bm).drawPath(shifted, paint);
                     bc.getMethod("setBitmap", Bitmap.class).invoke(builder, bm);
                     XposedBridge.log(TAG + "setBitmap mask " + w + "x" + h);
                     did = true;
