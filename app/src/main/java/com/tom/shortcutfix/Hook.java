@@ -37,8 +37,6 @@ public class Hook implements IXposedHookLoadPackage {
 
     private static final boolean ENABLE_BLUR_CONTAINER = true;
     private static final boolean ENABLE_CLIP_EXPERIMENT = true;
-    // Draw our own wallpaper-based glass inside the digit outline instead of Samsung's blur.
-    private static final boolean USE_CUSTOM_GLASS = true;
     // 8.0 builder has setBackgroundClipRect(int,int,int,int) and setBitmap(Bitmap) instead of a path clip.
     private static final boolean ENABLE_RECT_CLIP = true;   // limit blur to the clock's bounding box
     private static final boolean ENABLE_BITMAP_MASK = false; // DO NOT ENABLE: setBitmap is the blur SOURCE image (BLUR_MODE_WINDOW_CAPTURED only), not a mask
@@ -69,6 +67,7 @@ public class Hook implements IXposedHookLoadPackage {
                         protected void afterHookedMethod(MethodHookParam param) {
                             String v = (String) param.getResult();
                             if (v == null || !v.trim().startsWith("{")) return;
+                            if (!Config.bool(Defaults.SHORTCUT_FIX, Defaults.D_SHORTCUT_FIX)) return;
                             try {
                                 JSONObject o = new JSONObject(v);
                                 param.setResult(entry(o.optJSONObject("leftShortcut"))
@@ -118,6 +117,7 @@ public class Hook implements IXposedHookLoadPackage {
                     new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam p) {
+                            if (!Config.bool(Defaults.SHADE_FIX, Defaults.D_SHADE_FIX)) return;
                             XposedBridge.log(TAG + "onShadeExpandedChanged(" + p.args[0] + ") -> forced false");
                             p.args[0] = false;
                         }
@@ -168,7 +168,7 @@ public class Hook implements IXposedHookLoadPackage {
 
     // Use what this framework's SemBlurInfo.Builder offers instead of setBackgroundClipPath.
     private static void applyRectAndBitmap(Object builder, Path path) {
-        if (USE_CUSTOM_GLASS) return;
+        if (Config.bool(Defaults.GLASS_ENABLED, Defaults.D_GLASS_ENABLED)) return;
         try {
             RectF b = new RectF();
             path.computeBounds(b, true);
@@ -231,6 +231,7 @@ public class Hook implements IXposedHookLoadPackage {
                             lastBox = new java.lang.ref.WeakReference<>((View) param.getResult());
                         return;
                     }
+                    if (!Config.bool(Defaults.CONTAINER, Defaults.D_CONTAINER)) return;
                     if (!(param.thisObject instanceof FrameLayout)) {
                         XposedBridge.log(TAG + "blur container: root is "
                                 + param.thisObject.getClass().getName() + ", not a FrameLayout");
@@ -272,7 +273,7 @@ public class Hook implements IXposedHookLoadPackage {
                     View v = (View) param.thisObject;
                     if (!isBlurTag(v.getTag())) return;
 
-                    if (USE_CUSTOM_GLASS) {
+                    if (Config.bool(Defaults.GLASS_ENABLED, Defaults.D_GLASS_ENABLED)) {
                         try {
                             if (param.args[0] == null) {
                                 // plugin clears the blur: remove our glass too
@@ -280,16 +281,26 @@ public class Hook implements IXposedHookLoadPackage {
                                 param.setResult(null);
                                 return;
                             }
+                            int radius = Glass.radiusFor(Config.num(Defaults.BLUR, Defaults.D_BLUR));
+                            int tintA = Config.num(Defaults.TINT, Defaults.D_TINT);
+                            int galpha = Config.num(Defaults.GLASS_ALPHA, Defaults.D_GLASS_ALPHA);
+                            int bright = Config.num(Defaults.BRIGHTNESS, Defaults.D_BRIGHTNESS);
+                            int sat = Config.num(Defaults.SATURATION, Defaults.D_SATURATION);
                             android.graphics.drawable.Drawable cur = v.getBackground();
                             if (cur instanceof Glass.GlassDrawable) {
-                                if (p != null) ((Glass.GlassDrawable) cur).setPath(new Path(p));
+                                Glass.GlassDrawable gd = (Glass.GlassDrawable) cur;
+                                android.graphics.Bitmap nb = Glass.blurredWallpaper(v.getContext(), radius);
+                                if (nb != null) gd.style(nb, tintA, galpha, bright, sat);
+                                if (p != null) gd.setPath(new Path(p));
                                 param.setResult(null);
                                 return;
                             }
                             if (p == null) return; // nothing to draw yet; let the system blur run
-                            android.graphics.Bitmap bm = Glass.blurredWallpaper(v.getContext());
+                            android.graphics.Bitmap bm = Glass.blurredWallpaper(v.getContext(), radius);
                             if (bm == null) return; // fall back to Samsung's (rectangle) blur
-                            v.setBackground(new Glass.GlassDrawable(v, bm, new Path(p)));
+                            Glass.GlassDrawable gd = new Glass.GlassDrawable(v, bm, new Path(p));
+                            gd.style(bm, tintA, galpha, bright, sat);
+                            v.setBackground(gd);
                             param.setResult(null); // skip the system blur
                             XposedBridge.log(TAG + "glass drawable installed");
                         } catch (Throwable t) {

@@ -2,8 +2,25 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application android:label="Shortcut Fix" android:allowBackup="false">
         <meta-data android:name="xposedmodule" android:value="true" />
-        <meta-data android:name="xposeddescription" android:value="Fixes lock screen shortcuts and clock blur when One UI 8.5 AODService runs on One UI 8.0 SystemUI" />
+        <meta-data android:name="xposeddescription" android:value="Lock screen shortcut fix and clock glass for One UI 8.0 SystemUI with a newer AODService" />
         <meta-data android:name="xposedminversion" android:value="82" />
         <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
+
+        <activity android:name=".SettingsActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
+            </intent-filter>
+        </activity>
+
+        <provider
+            android:name=".SettingsProvider"
+            android:authorities="com.tom.shortcutfix.settings"
+            android:exported="true"
+            android:directBootAware="true" />
     </application>
 </manifest>

@@ -31,17 +31,26 @@ final class Glass {
     private static final int SHRINK = 16;          // blurred copy is screen size / 16
     private static final int BLUR_RADIUS = 4;      // box blur radius on the small copy
     private static final int BLUR_PASSES = 3;
-    private static final int TINT_ALPHA = 70;      // white overlay inside the digits (0-255)
+    // ---- look: tweak these numbers ----
+    private static final int TINT_ALPHA = 28;      // white overlay inside the digits (0-255); lower = more see-through
+    private static final int BLUR_ALPHA_PCT = 70;  // how strongly the blurred wallpaper shows (0-100); lower = more see-through
+    private static final float BRIGHTNESS = 1.04f; // 1.0 = unchanged
+    private static final float BRIGHT_ADD = 4f;    // extra brightness (0-255 scale)
+    private static final float SATURATION = 1.1f;  // 1.0 = unchanged
 
     private static Bitmap cached;
     private static int cachedId = -1;
     private static int cachedWhich = -1;
-    private static int cachedW, cachedH;
+    private static int cachedW, cachedH, cachedRadius = -1;
 
     private Glass() {}
 
     /** Blurred, screen-sized (shrunk) copy of the lock screen wallpaper, or null on failure. */
-    static synchronized Bitmap blurredWallpaper(Context ctx) {
+    static int radiusFor(int strength) {
+        return 1 + Math.round(Math.max(0, Math.min(100, strength)) * 9f / 100f);
+    }
+
+    static synchronized Bitmap blurredWallpaper(Context ctx, int radius) {
         try {
             DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
             int sw = Math.max(1, dm.widthPixels / SHRINK);
@@ -55,7 +64,7 @@ final class Glass {
                 id = wm.getWallpaperId(which);
             }
             if (cached != null && id == cachedId && which == cachedWhich
-                    && cachedW == sw && cachedH == sh) {
+                    && cachedW == sw && cachedH == sh && cachedRadius == radius) {
                 return cached;
             }
 
@@ -103,8 +112,8 @@ final class Glass {
             int[] px = new int[sw * sh];
             small.getPixels(px, 0, sw, 0, 0, sw, sh);
             for (int i = 0; i < BLUR_PASSES; i++) {
-                px = boxBlur(px, sw, sh, BLUR_RADIUS, true);
-                px = boxBlur(px, sw, sh, BLUR_RADIUS, false);
+                px = boxBlur(px, sw, sh, radius, true);
+                px = boxBlur(px, sw, sh, radius, false);
             }
             small.setPixels(px, 0, sw, 0, 0, sw, sh);
 
@@ -113,6 +122,7 @@ final class Glass {
             cachedWhich = which;
             cachedW = sw;
             cachedH = sh;
+            cachedRadius = radius;
             XposedBridge.log(TAG + "glass: blurred wallpaper ready " + sw + "x" + sh + " flag=" + which);
             return small;
         } catch (Throwable t) {
@@ -145,7 +155,7 @@ final class Glass {
     /** Draws the blurred wallpaper clipped to the digit path, in screen-aligned coordinates. */
     static final class GlassDrawable extends Drawable {
         private final WeakReference<View> view;
-        private final Bitmap blurred;
+        private Bitmap blurred;
         private final int screenW, screenH;
         private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
         private final Paint tint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -153,6 +163,8 @@ final class Glass {
         private final Rect dst = new Rect();
         private Path path;
         private int alpha = 255;
+        private int tintAlpha = Defaults.D_TINT;
+        private int glassAlphaPct = Defaults.D_GLASS_ALPHA;
 
         GlassDrawable(View v, Bitmap blurred, Path path) {
             this.view = new WeakReference<>(v);
@@ -161,16 +173,24 @@ final class Glass {
             this.screenW = dm.widthPixels;
             this.screenH = dm.heightPixels;
             this.path = path;
+            tint.setColor(0xFFFFFFFF);
+        }
+
+        /** Apply look settings: tint 0-255, glass opacity %, brightness, saturation %. */
+        void style(Bitmap bm, int tintAlpha, int glassAlphaPct, int brightness, int saturationPct) {
+            this.blurred = bm;
+            this.tintAlpha = tintAlpha;
+            this.glassAlphaPct = glassAlphaPct;
             ColorMatrix cm = new ColorMatrix();
-            cm.setSaturation(1.15f);
+            cm.setSaturation(Math.max(0, saturationPct) / 100f);
             ColorMatrix bright = new ColorMatrix(new float[] {
-                    1.12f, 0, 0, 0, 12,
-                    0, 1.12f, 0, 0, 12,
-                    0, 0, 1.12f, 0, 12,
+                    1, 0, 0, 0, brightness,
+                    0, 1, 0, 0, brightness,
+                    0, 0, 1, 0, brightness,
                     0, 0, 0, 1, 0});
             cm.postConcat(bright);
             bmpPaint.setColorFilter(new ColorMatrixColorFilter(cm));
-            tint.setColor(0xFFFFFFFF);
+            invalidateSelf();
         }
 
         void setPath(Path p) {
@@ -185,8 +205,8 @@ final class Glass {
             if (v == null || p == null || blurred == null) return;
             v.getLocationOnScreen(loc);
             dst.set(-loc[0], -loc[1], screenW - loc[0], screenH - loc[1]);
-            bmpPaint.setAlpha(alpha);
-            tint.setAlpha(TINT_ALPHA * alpha / 255);
+            bmpPaint.setAlpha(alpha * glassAlphaPct / 100);
+            tint.setAlpha(tintAlpha * alpha / 255);
             canvas.save();
             canvas.clipPath(p);
             canvas.drawBitmap(blurred, null, dst, bmpPaint);
