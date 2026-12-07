@@ -37,9 +37,11 @@ public class Hook implements IXposedHookLoadPackage {
 
     private static final boolean ENABLE_BLUR_CONTAINER = true;
     private static final boolean ENABLE_CLIP_EXPERIMENT = true;
+    // Draw our own wallpaper-based glass inside the digit outline instead of Samsung's blur.
+    private static final boolean USE_CUSTOM_GLASS = true;
     // 8.0 builder has setBackgroundClipRect(int,int,int,int) and setBitmap(Bitmap) instead of a path clip.
     private static final boolean ENABLE_RECT_CLIP = true;   // limit blur to the clock's bounding box
-    private static final boolean ENABLE_BITMAP_MASK = true;  // shape blur with a bitmap of the digits (experimental)
+    private static final boolean ENABLE_BITMAP_MASK = false; // DO NOT ENABLE: setBitmap is the blur SOURCE image (BLUR_MODE_WINDOW_CAPTURED only), not a mask
     private static volatile java.lang.ref.WeakReference<View> lastBox;
 
     private static volatile boolean shadeHooked = false;
@@ -166,6 +168,7 @@ public class Hook implements IXposedHookLoadPackage {
 
     // Use what this framework's SemBlurInfo.Builder offers instead of setBackgroundClipPath.
     private static void applyRectAndBitmap(Object builder, Path path) {
+        if (USE_CUSTOM_GLASS) return;
         try {
             RectF b = new RectF();
             path.computeBounds(b, true);
@@ -257,7 +260,7 @@ public class Hook implements IXposedHookLoadPackage {
         }
     }
 
-    // ---- clip the blur to the digit outlines ----
+    // ---- glass: replace Samsung's blur on the clock container with our own drawing ----
     private void hookSetBlurInfo() {
         try {
             XposedBridge.hookAllMethods(View.class, "semSetBlurInfo", new XC_MethodHook() {
@@ -265,10 +268,39 @@ public class Hook implements IXposedHookLoadPackage {
                 protected void beforeHookedMethod(MethodHookParam param) {
                     Path p = LAST_PATH.get();
                     LAST_PATH.remove();
-                    if (Boolean.TRUE.equals(NATIVE_CLIP.get())) { NATIVE_CLIP.remove(); return; }
-                    if (p == null || param.args.length != 1 || param.args[0] == null) return;
+                    if (param.args.length != 1) return;
                     View v = (View) param.thisObject;
                     if (!isBlurTag(v.getTag())) return;
+
+                    if (USE_CUSTOM_GLASS) {
+                        try {
+                            if (param.args[0] == null) {
+                                // plugin clears the blur: remove our glass too
+                                v.setBackground(null);
+                                param.setResult(null);
+                                return;
+                            }
+                            android.graphics.drawable.Drawable cur = v.getBackground();
+                            if (cur instanceof Glass.GlassDrawable) {
+                                if (p != null) ((Glass.GlassDrawable) cur).setPath(new Path(p));
+                                param.setResult(null);
+                                return;
+                            }
+                            if (p == null) return; // nothing to draw yet; let the system blur run
+                            android.graphics.Bitmap bm = Glass.blurredWallpaper(v.getContext());
+                            if (bm == null) return; // fall back to Samsung's (rectangle) blur
+                            v.setBackground(new Glass.GlassDrawable(v, bm, new Path(p)));
+                            param.setResult(null); // skip the system blur
+                            XposedBridge.log(TAG + "glass drawable installed");
+                        } catch (Throwable t) {
+                            XposedBridge.log(TAG + "glass failed: " + t);
+                        }
+                        return;
+                    }
+
+                    // old experiment: clip outline
+                    if (Boolean.TRUE.equals(NATIVE_CLIP.get())) { NATIVE_CLIP.remove(); return; }
+                    if (p == null || param.args[0] == null) return;
                     try {
                         final Path clip = p;
                         v.setOutlineProvider(new ViewOutlineProvider() {
@@ -279,7 +311,6 @@ public class Hook implements IXposedHookLoadPackage {
                         });
                         v.setClipToOutline(true);
                         v.invalidateOutline();
-                        XposedBridge.log(TAG + "applied clip outline to blur container");
                     } catch (Throwable t) {
                         XposedBridge.log(TAG + "clip outline failed: " + t);
                     }
