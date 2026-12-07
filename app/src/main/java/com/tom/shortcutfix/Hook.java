@@ -1,0 +1,224 @@
+package com.tom.shortcutfix;
+
+import android.graphics.Outline;
+import android.graphics.Path;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.widget.FrameLayout;
+
+import org.json.JSONObject;
+
+import de.robv.android.xposed.IXposedHookLoadPackage;
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedBridge;
+import de.robv.android.xposed.XposedHelpers;
+import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
+
+/**
+ * Fixes for One UI 8.5 AODService running as a plugin inside One UI 8.0 SystemUI.
+ *
+ * 1) Shortcuts: JSON setting -> legacy "1;comp;1;comp;" format (SettingsHelper.getShortcutAppList).
+ * 2) Shade flag: FaceWidgetViewModel$4.onShadeExpandedChanged forced false (blur was blocked by it).
+ * 3) Blur container: create the missing "lock_clock_blur" view in the clock's root.
+ * 4) Blur clip (experimental): One UI 8.0 lacks SemBlurInfo.Builder.setBackgroundClipPath, so the
+ *    plugin's text outline is captured from aod.r60.a(Builder, Path) and applied to the container
+ *    as a clip outline, so the blur only shows through the digits.
+ */
+public class Hook implements IXposedHookLoadPackage {
+    private static final String TAG = "[ShortcutFix] ";
+    private static final String SHADE_CLASS = "com.samsung.android.app.facewidget.FaceWidgetViewModel$4";
+    private static final String CLIP_CLASS = "aod.r60"; // obfuscated name, specific to this AODService build
+
+    private static final boolean ENABLE_BLUR_CONTAINER = true;
+    private static final boolean ENABLE_CLIP_EXPERIMENT = true;
+
+    private static volatile boolean shadeHooked = false;
+    private static volatile boolean clipHooked = false;
+    private static final ThreadLocal<Path> LAST_PATH = new ThreadLocal<>();
+
+    @Override
+    public void handleLoadPackage(LoadPackageParam lpparam) {
+        if (!"com.android.systemui".equals(lpparam.packageName)) return;
+        hookShortcuts(lpparam);
+        hookPluginClasses();
+        if (ENABLE_BLUR_CONTAINER) hookBlurContainer();
+        if (ENABLE_CLIP_EXPERIMENT) hookSetBlurInfo();
+        logBuilderMethods();
+    }
+
+    // ---- shortcuts ----
+    private void hookShortcuts(LoadPackageParam lpparam) {
+        try {
+            XposedHelpers.findAndHookMethod(
+                    "com.android.systemui.util.SettingsHelper", lpparam.classLoader,
+                    "getShortcutAppList", new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            String v = (String) param.getResult();
+                            if (v == null || !v.trim().startsWith("{")) return;
+                            try {
+                                JSONObject o = new JSONObject(v);
+                                param.setResult(entry(o.optJSONObject("leftShortcut"))
+                                        + entry(o.optJSONObject("rightShortcut")));
+                            } catch (Throwable t) {
+                                XposedBridge.log(TAG + "convert failed: " + t);
+                            }
+                        }
+                    });
+            XposedBridge.log(TAG + "hooked SettingsHelper.getShortcutAppList");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "shortcut hook failed: " + t);
+        }
+    }
+
+    private static String entry(JSONObject s) {
+        String comp = s == null ? "" : s.optString("component", "");
+        boolean on = s != null && s.optBoolean("enable", false) && !comp.isEmpty();
+        return on ? "1;" + comp + ";" : "0;none;";
+    }
+
+    // ---- plugin classes (own class loader): hook on first load ----
+    private void hookPluginClasses() {
+        try {
+            XposedBridge.hookAllMethods(ClassLoader.class, "loadClass", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (param.args.length == 0 || !(param.args[0] instanceof String)) return;
+                    Class<?> c = (Class<?>) param.getResult();
+                    if (c == null) return;
+                    String name = (String) param.args[0];
+                    if (!shadeHooked && SHADE_CLASS.equals(name)) {
+                        synchronized (Hook.class) { if (!shadeHooked) hookShade(c); }
+                    } else if (ENABLE_CLIP_EXPERIMENT && !clipHooked && CLIP_CLASS.equals(name)) {
+                        synchronized (Hook.class) { if (!clipHooked) hookClipHelper(c); }
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "loadClass hook failed: " + t);
+        }
+    }
+
+    private void hookShade(Class<?> c) {
+        try {
+            XposedHelpers.findAndHookMethod(c, "onShadeExpandedChanged", boolean.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam p) {
+                            XposedBridge.log(TAG + "onShadeExpandedChanged(" + p.args[0] + ") -> forced false");
+                            p.args[0] = false;
+                        }
+                    });
+            shadeHooked = true;
+            XposedBridge.log(TAG + "hooked " + SHADE_CLASS + ".onShadeExpandedChanged");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "shade hook failed: " + t);
+        }
+    }
+
+    // r60.a(SemBlurInfo.Builder, Path): remember the text outline the plugin wanted to clip with.
+    private void hookClipHelper(Class<?> c) {
+        try {
+            XposedBridge.hookAllMethods(c, "a", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    if (p.args.length == 2 && p.args[1] instanceof Path) {
+                        LAST_PATH.set(new Path((Path) p.args[1]));
+                    }
+                }
+            });
+            clipHooked = true;
+            XposedBridge.log(TAG + "hooked " + CLIP_CLASS + ".a (clip path capture)");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "clip helper hook failed: " + t);
+        }
+    }
+
+    // ---- blur container ----
+    private static boolean isBlurTag(Object tag) {
+        return "lock_clock_blur".equals(tag) || "lock_clock_blur_on_lockeditor".equals(tag)
+                || "Clock_Blur_Container".equals(tag);
+    }
+
+    private void hookBlurContainer() {
+        try {
+            XposedBridge.hookAllMethods(View.class, "findViewWithTag", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (param.getResult() != null || param.args.length != 1) return;
+                    Object tag = param.args[0];
+                    if (!isBlurTag(tag)) return;
+                    if (!(param.thisObject instanceof FrameLayout)) {
+                        XposedBridge.log(TAG + "blur container: root is "
+                                + param.thisObject.getClass().getName() + ", not a FrameLayout");
+                        return;
+                    }
+                    try {
+                        FrameLayout root = (FrameLayout) param.thisObject;
+                        FrameLayout box = new FrameLayout(root.getContext());
+                        box.setTag(tag);
+                        box.setClickable(false);
+                        box.setFocusable(false);
+                        box.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                        root.addView(box, 0, new ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT));
+                        param.setResult(box);
+                        XposedBridge.log(TAG + "created blur container '" + tag + "'");
+                    } catch (Throwable t) {
+                        XposedBridge.log(TAG + "blur container failed: " + t);
+                    }
+                }
+            });
+            XposedBridge.log(TAG + "hooked View.findViewWithTag for blur container");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "blur container hook failed: " + t);
+        }
+    }
+
+    // ---- clip the blur to the digit outlines ----
+    private void hookSetBlurInfo() {
+        try {
+            XposedBridge.hookAllMethods(View.class, "semSetBlurInfo", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    Path p = LAST_PATH.get();
+                    LAST_PATH.remove();
+                    if (p == null || param.args.length != 1 || param.args[0] == null) return;
+                    View v = (View) param.thisObject;
+                    if (!isBlurTag(v.getTag())) return;
+                    try {
+                        final Path clip = p;
+                        v.setOutlineProvider(new ViewOutlineProvider() {
+                            @Override
+                            public void getOutline(View view, Outline outline) {
+                                outline.setPath(clip);
+                            }
+                        });
+                        v.setClipToOutline(true);
+                        v.invalidateOutline();
+                        XposedBridge.log(TAG + "applied clip outline to blur container");
+                    } catch (Throwable t) {
+                        XposedBridge.log(TAG + "clip outline failed: " + t);
+                    }
+                }
+            });
+            XposedBridge.log(TAG + "hooked View.semSetBlurInfo");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "semSetBlurInfo hook failed: " + t);
+        }
+    }
+
+    // ---- diagnostics: what does this framework's SemBlurInfo.Builder offer? ----
+    private void logBuilderMethods() {
+        try {
+            Class<?> b = Class.forName("android.view.SemBlurInfo$Builder");
+            StringBuilder sb = new StringBuilder();
+            for (java.lang.reflect.Method m : b.getDeclaredMethods()) sb.append(m.getName()).append(' ');
+            XposedBridge.log(TAG + "SemBlurInfo.Builder methods: " + sb);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "SemBlurInfo.Builder lookup failed: " + t);
+        }
+    }
+}
