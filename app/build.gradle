@@ -1,4 +1,7 @@
 plugins { id 'com.android.application' }
+
+def ksFile = System.getenv('KEYSTORE_FILE')
+
 android {
     namespace 'com.tom.shortcutfix'
     compileSdk 34
@@ -6,8 +9,25 @@ android {
         applicationId 'com.tom.shortcutfix'
         minSdk 29
         targetSdk 34
-        versionCode 12
-        versionName "2.1"
+        // Releases set these from the git tag / run number; local builds use the fallbacks.
+        versionCode (System.getenv('GITHUB_RUN_NUMBER') ? (System.getenv('GITHUB_RUN_NUMBER') as int) + 100 : 12)
+        versionName (System.getenv('VERSION_NAME') ?: '2.1')
+    }
+    signingConfigs {
+        release {
+            if (ksFile) {
+                storeFile file(ksFile)
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias System.getenv('KEY_ALIAS')
+                keyPassword System.getenv('KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (ksFile) signingConfig signingConfigs.release
+        }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
