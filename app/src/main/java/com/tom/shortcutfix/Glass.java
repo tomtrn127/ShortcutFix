@@ -28,7 +28,7 @@ import de.robv.android.xposed.XposedBridge;
  */
 final class Glass {
     private static final String TAG = "[ShortcutFix] ";
-    private static final int SHRINK = 16;          // blurred copy is screen size / 16
+    private static final int SHRINK = 8;           // blurred copy is screen size / 8
     private static final int BLUR_RADIUS = 4;      // box blur radius on the small copy
     private static final int BLUR_PASSES = 3;
     // ---- look: tweak these numbers ----
@@ -47,7 +47,7 @@ final class Glass {
 
     /** Blurred, screen-sized (shrunk) copy of the lock screen wallpaper, or null on failure. */
     static int radiusFor(int strength) {
-        return 1 + Math.round(Math.max(0, Math.min(100, strength)) * 9f / 100f);
+        return 1 + Math.round(Math.max(0, Math.min(100, strength)) * 11f / 100f);
     }
 
     static synchronized Bitmap blurredWallpaper(Context ctx, int radius) {
