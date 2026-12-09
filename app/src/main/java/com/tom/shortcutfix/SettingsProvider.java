@@ -5,8 +5,13 @@ import android.content.ContentValues;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Binder;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
+import android.os.Process;
 
+import java.io.File;
+import java.io.FileNotFoundException;
 import java.util.Map;
 
 /** Lets the hooked System UI process read the module's settings. */
@@ -26,6 +31,28 @@ public class SettingsProvider extends ContentProvider {
             }
         } catch (Throwable ignored) { }
         return out;
+    }
+
+    static File wallpaperFile(android.content.Context c) {
+        return new File(c.createDeviceProtectedStorageContext().getFilesDir(), "glass_wallpaper.img");
+    }
+
+    private boolean callerAllowed() {
+        int uid = Binder.getCallingUid();
+        if (uid == Process.myUid()) return true;
+        String[] pk = getContext().getPackageManager().getPackagesForUid(uid);
+        if (pk != null) {
+            for (String s : pk) if ("com.android.systemui".equals(s)) return true;
+        }
+        return false;
+    }
+
+    @Override
+    public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+        if (!callerAllowed()) throw new FileNotFoundException("not allowed");
+        File f = wallpaperFile(getContext());
+        if (!f.exists()) throw new FileNotFoundException("no picked image");
+        return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
     @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) { return null; }

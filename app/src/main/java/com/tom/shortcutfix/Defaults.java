@@ -15,6 +15,8 @@ final class Defaults {
     static final String SHORTCUT_FIX = "shortcut_fix";
     static final String SHADE_FIX = "shade_fix";
     static final String CONTAINER = "container_hook";
+    static final String CUSTOM_WALL = "custom_wall";         // use the image picked in the app
+    static final String CUSTOM_WALL_VER = "custom_wall_ver"; // bumps when a new image is picked
 
     static final boolean D_GLASS_ENABLED = true;
     static final int D_BLUR = 35;

@@ -14,6 +14,7 @@ import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.util.DisplayMetrics;
 import android.view.View;
@@ -50,6 +51,8 @@ final class Glass {
         return 1 + Math.round(Math.max(0, Math.min(100, strength)) * 11f / 100f);
     }
 
+    private static String cachedKey = "";
+
     static synchronized Bitmap blurredWallpaper(Context ctx, int radius) {
         try {
             DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
@@ -57,21 +60,37 @@ final class Glass {
             int sh = Math.max(1, dm.heightPixels / SHRINK);
             WallpaperManager wm = WallpaperManager.getInstance(ctx);
 
-            int which = WallpaperManager.FLAG_LOCK;
-            int id = wm.getWallpaperId(which);
-            if (id <= 0) {
-                which = WallpaperManager.FLAG_SYSTEM;
-                id = wm.getWallpaperId(which);
-            }
-            if (cached != null && id == cachedId && which == cachedWhich
-                    && cachedW == sw && cachedH == sh && cachedRadius == radius) {
-                return cached;
-            }
+            boolean custom = Config.bool(Defaults.CUSTOM_WALL, false);
+            int ver = Config.num(Defaults.CUSTOM_WALL_VER, 0);
+            int lockId = wm.getWallpaperId(WallpaperManager.FLAG_LOCK);
+            int sysId = wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM);
+            String key = (custom ? "c" + ver : "a" + lockId + ":" + sysId) + ":" + sw + "x" + sh + ":" + radius;
+            if (cached != null && key.equals(cachedKey)) return cached;
 
-            ParcelFileDescriptor pfd = wm.getWallpaperFile(which);
-            if (pfd == null && which == WallpaperManager.FLAG_LOCK) {
-                which = WallpaperManager.FLAG_SYSTEM;
-                pfd = wm.getWallpaperFile(which);
+            ParcelFileDescriptor pfd = null;
+            String source = "";
+            if (custom) {
+                try {
+                    pfd = ctx.getContentResolver().openFileDescriptor(
+                            Uri.parse("content://com.tom.shortcutfix.settings/wallpaper"), "r");
+                    source = "picked image";
+                } catch (Throwable t) {
+                    XposedBridge.log(TAG + "glass: picked image unavailable: " + t);
+                }
+            }
+            if (pfd == null) {
+                if (lockId > 0) {
+                    pfd = wm.getWallpaperFile(WallpaperManager.FLAG_LOCK);
+                    source = "lock wallpaper";
+                    if (pfd == null) {
+                        XposedBridge.log(TAG + "glass: lock wallpaper file unreadable (id " + lockId
+                                + "), using home wallpaper - pick an image in the app for a match");
+                    }
+                }
+                if (pfd == null) {
+                    pfd = wm.getWallpaperFile(WallpaperManager.FLAG_SYSTEM);
+                    source = "home wallpaper";
+                }
             }
             if (pfd == null) {
                 XposedBridge.log(TAG + "glass: no wallpaper file");
@@ -98,7 +117,7 @@ final class Glass {
                 return null;
             }
 
-            // Centre-crop the wallpaper to the screen shape, scaled down to the small size.
+            // Centre-crop the image to the screen shape, scaled down to the small size.
             Bitmap small = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888);
             float scale = Math.max((float) sw / src.getWidth(), (float) sh / src.getHeight());
             Matrix m = new Matrix();
@@ -118,12 +137,8 @@ final class Glass {
             small.setPixels(px, 0, sw, 0, 0, sw, sh);
 
             cached = small;
-            cachedId = id;
-            cachedWhich = which;
-            cachedW = sw;
-            cachedH = sh;
-            cachedRadius = radius;
-            XposedBridge.log(TAG + "glass: blurred wallpaper ready " + sw + "x" + sh + " flag=" + which);
+            cachedKey = key;
+            XposedBridge.log(TAG + "glass: blurred wallpaper ready " + sw + "x" + sh + " from " + source);
             return small;
         } catch (Throwable t) {
             XposedBridge.log(TAG + "glass: wallpaper failed: " + t);

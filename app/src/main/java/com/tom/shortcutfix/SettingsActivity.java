@@ -1,7 +1,9 @@
 package com.tom.shortcutfix;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.Button;
@@ -12,8 +14,15 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+
 public class SettingsActivity extends Activity {
+    private static final int REQ_PICK = 42;
     private SharedPreferences sp;
+    private TextView wallStatus;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -40,6 +49,34 @@ public class SettingsActivity extends Activity {
         addSlider(root, "Brightness", Defaults.BRIGHTNESS, -80, 80, Defaults.D_BRIGHTNESS, "");
         addSlider(root, "Saturation", Defaults.SATURATION, 0, 200, Defaults.D_SATURATION, " %");
 
+        root.addView(header("Wallpaper behind the clock"));
+        root.addView(note("The glass blurs a copy of your wallpaper. If the lock wallpaper can't be read "
+                + "automatically (the log says so), pick the same image here."));
+        wallStatus = new TextView(this);
+        wallStatus.setPadding(0, dp(8), 0, dp(4));
+        root.addView(wallStatus);
+        Button pick = new Button(this);
+        pick.setText("Choose lock screen image");
+        pick.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("image/*");
+                startActivityForResult(i, REQ_PICK);
+            }
+        });
+        root.addView(pick);
+        Button auto = new Button(this);
+        auto.setText("Use automatic (system wallpaper)");
+        auto.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                sp.edit().putBoolean(Defaults.CUSTOM_WALL, false).apply();
+                updateWallStatus();
+            }
+        });
+        root.addView(auto);
+        updateWallStatus();
+
         root.addView(header("Fixes (restart System UI after changing)"));
         addSwitch(root, "Lock screen shortcut fix", Defaults.SHORTCUT_FIX, Defaults.D_SHORTCUT_FIX);
         addSwitch(root, "Clock blur: ignore stuck shade flag", Defaults.SHADE_FIX, Defaults.D_SHADE_FIX);
@@ -63,6 +100,34 @@ public class SettingsActivity extends Activity {
         root.addView(reset);
 
         setContentView(sv);
+    }
+
+    private void updateWallStatus() {
+        wallStatus.setText(sp.getBoolean(Defaults.CUSTOM_WALL, false)
+                ? "Using the image you picked" : "Using the system wallpaper (automatic)");
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != REQ_PICK || res != RESULT_OK || data == null || data.getData() == null) return;
+        try {
+            Uri uri = data.getData();
+            File out = SettingsProvider.wallpaperFile(createDeviceProtectedStorageContext());
+            InputStream in = getContentResolver().openInputStream(uri);
+            OutputStream os = new FileOutputStream(out);
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+            os.close();
+            in.close();
+            sp.edit().putBoolean(Defaults.CUSTOM_WALL, true)
+                    .putInt(Defaults.CUSTOM_WALL_VER, (int) (System.currentTimeMillis() / 1000)).apply();
+            updateWallStatus();
+            Toast.makeText(this, "Image saved. Lock and wake the phone.", Toast.LENGTH_SHORT).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "Could not save image: " + t, Toast.LENGTH_LONG).show();
+        }
     }
 
     private int dp(int v) {
