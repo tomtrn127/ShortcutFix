@@ -45,7 +45,6 @@ public class SettingsActivity extends Activity {
         addSwitch(root, "Draw our own glass digits (off = Samsung blur rectangle)",
                 Defaults.GLASS_ENABLED, Defaults.D_GLASS_ENABLED);
         addSlider(root, "Blur strength", Defaults.BLUR, 0, 100, Defaults.D_BLUR, "");
-        addSlider(root, "Glass opacity", Defaults.GLASS_ALPHA, 0, 100, Defaults.D_GLASS_ALPHA, " %");
         addSlider(root, "White tint", Defaults.TINT, 0, 255, Defaults.D_TINT, "");
         addSlider(root, "Brightness", Defaults.BRIGHTNESS, -80, 80, Defaults.D_BRIGHTNESS, "");
         addSlider(root, "Saturation", Defaults.SATURATION, 0, 200, Defaults.D_SATURATION, " %");

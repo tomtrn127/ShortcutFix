@@ -5,7 +5,7 @@ final class Defaults {
     private Defaults() {}
 
     static final String PREFS = "cfg";
-    static final String BUILD = "2.6 (live path, build marker)";
+    static final String BUILD = "2.7 (fixed opacity, async settings)";
 
     static final String GLASS_ENABLED = "glass_enabled";
     static final String BLUR = "blur_strength";       // 0..100

@@ -51,6 +51,7 @@ public class Hook implements IXposedHookLoadPackage {
     public void handleLoadPackage(LoadPackageParam lpparam) {
         if (!"com.android.systemui".equals(lpparam.packageName)) return;
         XposedBridge.log(TAG + "module build " + Defaults.BUILD + " loaded in System UI");
+        Config.prefetch();
         hookShortcuts(lpparam);
         hookPluginClasses();
         if (ENABLE_BLUR_CONTAINER) hookBlurContainer();
@@ -275,6 +276,7 @@ public class Hook implements IXposedHookLoadPackage {
                     if (!isBlurTag(v.getTag())) return;
 
                     if (Config.bool(Defaults.GLASS_ENABLED, Defaults.D_GLASS_ENABLED)) {
+                        long t0 = System.nanoTime();
                         try {
                             if (param.args[0] == null) {
                                 // plugin clears the blur: remove our glass too
@@ -286,7 +288,7 @@ public class Hook implements IXposedHookLoadPackage {
                             }
                             int radius = Glass.radiusFor(Config.num(Defaults.BLUR, Defaults.D_BLUR));
                             int tintA = Config.num(Defaults.TINT, Defaults.D_TINT);
-                            int galpha = Config.num(Defaults.GLASS_ALPHA, Defaults.D_GLASS_ALPHA);
+                            int galpha = 100; // fixed: any lower value makes the glass blend into the wallpaper
                             int bright = Config.num(Defaults.BRIGHTNESS, Defaults.D_BRIGHTNESS);
                             int sat = Config.num(Defaults.SATURATION, Defaults.D_SATURATION);
                             int outline = Config.num(Defaults.OUTLINE, Defaults.D_OUTLINE);
@@ -306,7 +308,8 @@ public class Hook implements IXposedHookLoadPackage {
                             gd.style(bm, tintA, galpha, bright, sat, outline);
                             v.setBackground(gd);
                             param.setResult(null); // skip the system blur
-                            XposedBridge.log(TAG + "glass drawable installed");
+                            XposedBridge.log(TAG + "glass drawable installed ("
+                                    + (System.nanoTime() - t0) / 1000000 + " ms)");
                         } catch (Throwable t) {
                             XposedBridge.log(TAG + "glass failed: " + t);
                         }
