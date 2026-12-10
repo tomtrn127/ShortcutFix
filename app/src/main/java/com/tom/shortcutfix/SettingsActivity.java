@@ -37,6 +37,7 @@ public class SettingsActivity extends Activity {
         sv.addView(root);
 
         root.addView(title("Shortcut Fix"));
+        root.addView(note("Build: " + Defaults.BUILD));
         root.addView(note("Changes apply the next time the lock screen clock redraws "
                 + "(lock and wake the phone). Hook switches below need a System UI restart."));
 

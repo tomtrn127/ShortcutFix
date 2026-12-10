@@ -50,6 +50,7 @@ public class Hook implements IXposedHookLoadPackage {
     @Override
     public void handleLoadPackage(LoadPackageParam lpparam) {
         if (!"com.android.systemui".equals(lpparam.packageName)) return;
+        XposedBridge.log(TAG + "module build " + Defaults.BUILD + " loaded in System UI");
         hookShortcuts(lpparam);
         hookPluginClasses();
         if (ENABLE_BLUR_CONTAINER) hookBlurContainer();
@@ -277,6 +278,8 @@ public class Hook implements IXposedHookLoadPackage {
                         try {
                             if (param.args[0] == null) {
                                 // plugin clears the blur: remove our glass too
+                                android.graphics.drawable.Drawable old = v.getBackground();
+                                if (old instanceof Glass.GlassDrawable) ((Glass.GlassDrawable) old).release();
                                 v.setBackground(null);
                                 param.setResult(null);
                                 return;

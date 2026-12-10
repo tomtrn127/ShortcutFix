@@ -18,8 +18,16 @@ import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.util.DisplayMetrics;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.view.ViewTreeObserver;
+import android.widget.TextView;
+import android.graphics.RectF;
 
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Method;
+import java.util.HashMap;
+import java.util.HashSet;
 
 import de.robv.android.xposed.XposedBridge;
 
@@ -45,6 +53,25 @@ final class Glass {
     private static int cachedW, cachedH, cachedRadius = -1;
 
     private Glass() {}
+
+    private static final HashMap<Class<?>, Method> PATH_METHODS = new HashMap<>();
+    private static final HashSet<Class<?>> NO_PATH_METHOD = new HashSet<>();
+
+    /** The plugin's text views expose getPathForBlur(); other views return null here. */
+    static Method pathMethod(Class<?> c) {
+        Method m = PATH_METHODS.get(c);
+        if (m != null) return m;
+        if (NO_PATH_METHOD.contains(c)) return null;
+        try {
+            m = c.getMethod("getPathForBlur");
+            m.setAccessible(true);
+            PATH_METHODS.put(c, m);
+            return m;
+        } catch (Throwable t) {
+            NO_PATH_METHOD.add(c);
+            return null;
+        }
+    }
 
     /** Blurred, screen-sized (shrunk) copy of the lock screen wallpaper, or null on failure. */
     static int radiusFor(int strength) {
@@ -182,6 +209,16 @@ final class Glass {
         private int glassAlphaPct = Defaults.D_GLASS_ALPHA;
         private int outlineAlpha = Defaults.D_OUTLINE;
         private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int[] cLoc = new int[2];
+        private final int[] tLoc = new int[2];
+        private Path livePath;
+        private long lastSig;
+        private final ViewTreeObserver.OnPreDrawListener preDraw = new ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                refresh();
+                return true;
+            }
+        };
 
         GlassDrawable(View v, Bitmap blurred, Path path) {
             this.view = new WeakReference<>(v);
@@ -194,6 +231,62 @@ final class Glass {
             stroke.setStyle(Paint.Style.STROKE);
             stroke.setStrokeWidth(2f);
             stroke.setColor(0xFFFFFFFF);
+            try {
+                v.getViewTreeObserver().addOnPreDrawListener(preDraw);
+            } catch (Throwable ignored) { }
+            refresh();
+        }
+
+        /** Stop following the clock (call before the drawable is dropped). */
+        void release() {
+            View v = view.get();
+            if (v != null) {
+                try {
+                    ViewTreeObserver o = v.getViewTreeObserver();
+                    if (o.isAlive()) o.removeOnPreDrawListener(preDraw);
+                } catch (Throwable ignored) { }
+            }
+        }
+
+        /** Rebuild the digit outline from the clock's own text views, at their current positions. */
+        private void refresh() {
+            View c = view.get();
+            if (c == null) return;
+            ViewParent par = c.getParent();
+            if (!(par instanceof ViewGroup) || !((ViewGroup) par).isShown()) return;
+            Path out = new Path();
+            c.getLocationOnScreen(cLoc);
+            long sig = collect((ViewGroup) par, c, out);
+            if (out.isEmpty()) return;
+            livePath = out;
+            if (sig != lastSig) {
+                lastSig = sig;
+                invalidateSelf();
+            }
+        }
+
+        private long collect(View v, View container, Path out) {
+            if (v == container || v.getVisibility() != View.VISIBLE) return 0;
+            long sig = 0;
+            Method m = pathMethod(v.getClass());
+            if (m != null) {
+                try {
+                    Path p = (Path) m.invoke(v);
+                    if (p != null && !p.isEmpty()) {
+                        v.getLocationOnScreen(tLoc);
+                        out.addPath(p, tLoc[0] - cLoc[0], tLoc[1] - cLoc[1]);
+                        RectF b = new RectF();
+                        p.computeBounds(b, true);
+                        sig = sig * 31 + tLoc[0] * 7 + tLoc[1];
+                        sig = sig * 31 + Float.floatToIntBits(b.width()) + Float.floatToIntBits(b.height());
+                        if (v instanceof TextView) sig = sig * 31 + ((TextView) v).getText().toString().hashCode();
+                    }
+                } catch (Throwable ignored) { }
+            } else if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) sig = sig * 31 + collect(g.getChildAt(i), container, out);
+            }
+            return sig;
         }
 
         /** Apply look settings: tint 0-255, glass opacity %, brightness, saturation %. */
@@ -222,7 +315,7 @@ final class Glass {
         @Override
         public void draw(Canvas canvas) {
             View v = view.get();
-            Path p = path;
+            Path p = livePath != null ? livePath : path;
             if (v == null || p == null || blurred == null) return;
             v.getLocationOnScreen(loc);
             dst.set(-loc[0], -loc[1], screenW - loc[0], screenH - loc[1]);
