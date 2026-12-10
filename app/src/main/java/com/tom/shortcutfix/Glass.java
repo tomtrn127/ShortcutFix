@@ -180,6 +180,8 @@ final class Glass {
         private int alpha = 255;
         private int tintAlpha = Defaults.D_TINT;
         private int glassAlphaPct = Defaults.D_GLASS_ALPHA;
+        private int outlineAlpha = Defaults.D_OUTLINE;
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         GlassDrawable(View v, Bitmap blurred, Path path) {
             this.view = new WeakReference<>(v);
@@ -189,10 +191,14 @@ final class Glass {
             this.screenH = dm.heightPixels;
             this.path = path;
             tint.setColor(0xFFFFFFFF);
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeWidth(2f);
+            stroke.setColor(0xFFFFFFFF);
         }
 
         /** Apply look settings: tint 0-255, glass opacity %, brightness, saturation %. */
-        void style(Bitmap bm, int tintAlpha, int glassAlphaPct, int brightness, int saturationPct) {
+        void style(Bitmap bm, int tintAlpha, int glassAlphaPct, int brightness, int saturationPct, int outline) {
+            this.outlineAlpha = outline;
             this.blurred = bm;
             this.tintAlpha = tintAlpha;
             this.glassAlphaPct = glassAlphaPct;
@@ -227,6 +233,10 @@ final class Glass {
             canvas.drawBitmap(blurred, null, dst, bmpPaint);
             canvas.drawPath(p, tint);
             canvas.restore();
+            if (outlineAlpha > 0) {
+                stroke.setAlpha(outlineAlpha * alpha / 255);
+                canvas.drawPath(p, stroke);
+            }
         }
 
         @Override public void setAlpha(int a) { alpha = a; invalidateSelf(); }

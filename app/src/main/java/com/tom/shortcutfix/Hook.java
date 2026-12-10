@@ -286,11 +286,12 @@ public class Hook implements IXposedHookLoadPackage {
                             int galpha = Config.num(Defaults.GLASS_ALPHA, Defaults.D_GLASS_ALPHA);
                             int bright = Config.num(Defaults.BRIGHTNESS, Defaults.D_BRIGHTNESS);
                             int sat = Config.num(Defaults.SATURATION, Defaults.D_SATURATION);
+                            int outline = Config.num(Defaults.OUTLINE, Defaults.D_OUTLINE);
                             android.graphics.drawable.Drawable cur = v.getBackground();
                             if (cur instanceof Glass.GlassDrawable) {
                                 Glass.GlassDrawable gd = (Glass.GlassDrawable) cur;
                                 android.graphics.Bitmap nb = Glass.blurredWallpaper(v.getContext(), radius);
-                                if (nb != null) gd.style(nb, tintA, galpha, bright, sat);
+                                if (nb != null) gd.style(nb, tintA, galpha, bright, sat, outline);
                                 if (p != null) gd.setPath(new Path(p));
                                 param.setResult(null);
                                 return;
@@ -299,7 +300,7 @@ public class Hook implements IXposedHookLoadPackage {
                             android.graphics.Bitmap bm = Glass.blurredWallpaper(v.getContext(), radius);
                             if (bm == null) return; // fall back to Samsung's (rectangle) blur
                             Glass.GlassDrawable gd = new Glass.GlassDrawable(v, bm, new Path(p));
-                            gd.style(bm, tintA, galpha, bright, sat);
+                            gd.style(bm, tintA, galpha, bright, sat, outline);
                             v.setBackground(gd);
                             param.setResult(null); // skip the system blur
                             XposedBridge.log(TAG + "glass drawable installed");

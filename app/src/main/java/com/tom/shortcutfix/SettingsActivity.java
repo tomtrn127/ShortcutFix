@@ -48,6 +48,7 @@ public class SettingsActivity extends Activity {
         addSlider(root, "White tint", Defaults.TINT, 0, 255, Defaults.D_TINT, "");
         addSlider(root, "Brightness", Defaults.BRIGHTNESS, -80, 80, Defaults.D_BRIGHTNESS, "");
         addSlider(root, "Saturation", Defaults.SATURATION, 0, 200, Defaults.D_SATURATION, " %");
+        addSlider(root, "Edge outline", Defaults.OUTLINE, 0, 255, Defaults.D_OUTLINE, "");
 
         root.addView(header("Wallpaper behind the clock"));
         root.addView(note("The glass blurs a copy of your wallpaper. If the lock wallpaper can't be read "

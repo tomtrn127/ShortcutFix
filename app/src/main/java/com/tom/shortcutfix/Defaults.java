@@ -12,6 +12,7 @@ final class Defaults {
     static final String GLASS_ALPHA = "glass_alpha"; // 0..100 % opacity of the blurred wallpaper
     static final String BRIGHTNESS = "brightness";   // -80..80
     static final String SATURATION = "saturation";   // 0..200 %
+    static final String OUTLINE = "outline";         // 0..255 white edge line around the digits
     static final String SHORTCUT_FIX = "shortcut_fix";
     static final String SHADE_FIX = "shade_fix";
     static final String CONTAINER = "container_hook";
@@ -19,11 +20,12 @@ final class Defaults {
     static final String CUSTOM_WALL_VER = "custom_wall_ver"; // bumps when a new image is picked
 
     static final boolean D_GLASS_ENABLED = true;
-    static final int D_BLUR = 35;
-    static final int D_TINT = 25;
-    static final int D_GLASS_ALPHA = 80;
-    static final int D_BRIGHTNESS = 0;
-    static final int D_SATURATION = 110;
+    static final int D_BLUR = 60;
+    static final int D_TINT = 90;
+    static final int D_GLASS_ALPHA = 100;
+    static final int D_BRIGHTNESS = 25;
+    static final int D_SATURATION = 120;
+    static final int D_OUTLINE = 70;
     static final boolean D_SHORTCUT_FIX = true;
     static final boolean D_SHADE_FIX = true;
     static final boolean D_CONTAINER = true;
