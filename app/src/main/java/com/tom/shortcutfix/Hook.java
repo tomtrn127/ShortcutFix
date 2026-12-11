@@ -49,11 +49,16 @@ public class Hook implements IXposedHookLoadPackage {
 
     @Override
     public void handleLoadPackage(LoadPackageParam lpparam) {
-        if (!"com.android.systemui".equals(lpparam.packageName)) return;
-        XposedBridge.log(TAG + "module build " + Defaults.BUILD + " loaded in System UI");
+        String pkg = lpparam.packageName;
+        boolean systemUi = "com.android.systemui".equals(pkg);
+        boolean editor = "com.samsung.android.app.dressroom".equals(pkg); // lock screen editor preview
+        if (!systemUi && !editor) return;
+        XposedBridge.log(TAG + "module build " + Defaults.BUILD + " loaded in " + pkg);
         Config.prefetch();
-        hookShortcuts(lpparam);
-        hookPluginClasses();
+        if (systemUi) {
+            hookShortcuts(lpparam);
+            hookPluginClasses();
+        }
         if (ENABLE_BLUR_CONTAINER) hookBlurContainer();
         if (ENABLE_CLIP_EXPERIMENT) hookSetBlurInfo();
         logBuilderMethods();
@@ -301,10 +306,11 @@ public class Hook implements IXposedHookLoadPackage {
                                 param.setResult(null);
                                 return;
                             }
-                            if (p == null) return; // nothing to draw yet; let the system blur run
                             android.graphics.Bitmap bm = Glass.blurredWallpaper(v.getContext(), radius);
                             if (bm == null) return; // fall back to Samsung's (rectangle) blur
-                            Glass.GlassDrawable gd = new Glass.GlassDrawable(v, bm, new Path(p));
+                            // p can be null (e.g. in the editor, where the outline helper is not hooked):
+                            // the drawable then builds the outline from the clock's own text views.
+                            Glass.GlassDrawable gd = new Glass.GlassDrawable(v, bm, p == null ? null : new Path(p));
                             gd.style(bm, tintA, galpha, bright, sat, outline);
                             v.setBackground(gd);
                             param.setResult(null); // skip the system blur

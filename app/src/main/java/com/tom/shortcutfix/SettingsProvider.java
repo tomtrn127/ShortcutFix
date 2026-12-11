@@ -42,7 +42,9 @@ public class SettingsProvider extends ContentProvider {
         if (uid == Process.myUid()) return true;
         String[] pk = getContext().getPackageManager().getPackagesForUid(uid);
         if (pk != null) {
-            for (String s : pk) if ("com.android.systemui".equals(s)) return true;
+            for (String s : pk) {
+                if ("com.android.systemui".equals(s) || "com.samsung.android.app.dressroom".equals(s)) return true;
+            }
         }
         return false;
     }
