@@ -255,8 +255,8 @@ final class Glass {
             ViewParent par = c.getParent();
             if (!(par instanceof ViewGroup) || !((ViewGroup) par).isShown()) return;
             Path out = new Path();
-            c.getLocationOnScreen(cLoc);
-            long sig = collect((ViewGroup) par, c, out);
+            long sig = collect((ViewGroup) par, c, out, 0f, 0f,
+                    c.getLeft() + c.getTranslationX(), c.getTop() + c.getTranslationY());
             if (out.isEmpty()) return;
             livePath = out;
             if (sig != lastSig) {
@@ -265,7 +265,11 @@ final class Glass {
             }
         }
 
-        private long collect(View v, View container, Path out) {
+        /**
+         * ox/oy: position of v inside the clock view (its own layout units, no screen scaling),
+         * cx/cy: position of our container inside the same view.
+         */
+        private long collect(View v, View container, Path out, float ox, float oy, float cx, float cy) {
             if (v == container || v.getVisibility() != View.VISIBLE) return 0;
             long sig = 0;
             Method m = pathMethod(v.getClass());
@@ -273,18 +277,22 @@ final class Glass {
                 try {
                     Path p = (Path) m.invoke(v);
                     if (p != null && !p.isEmpty()) {
-                        v.getLocationOnScreen(tLoc);
-                        out.addPath(p, tLoc[0] - cLoc[0], tLoc[1] - cLoc[1]);
+                        out.addPath(p, ox - cx, oy - cy);
                         RectF b = new RectF();
                         p.computeBounds(b, true);
-                        sig = sig * 31 + tLoc[0] * 7 + tLoc[1];
+                        sig = sig * 31 + Float.floatToIntBits(ox) * 7 + Float.floatToIntBits(oy);
                         sig = sig * 31 + Float.floatToIntBits(b.width()) + Float.floatToIntBits(b.height());
                         if (v instanceof TextView) sig = sig * 31 + ((TextView) v).getText().toString().hashCode();
                     }
                 } catch (Throwable ignored) { }
             } else if (v instanceof ViewGroup) {
                 ViewGroup g = (ViewGroup) v;
-                for (int i = 0; i < g.getChildCount(); i++) sig = sig * 31 + collect(g.getChildAt(i), container, out);
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    View ch = g.getChildAt(i);
+                    sig = sig * 31 + collect(ch, container, out,
+                            ox + ch.getLeft() + ch.getTranslationX() - g.getScrollX(),
+                            oy + ch.getTop() + ch.getTranslationY() - g.getScrollY(), cx, cy);
+                }
             }
             return sig;
         }
@@ -317,8 +325,14 @@ final class Glass {
             View v = view.get();
             Path p = livePath != null ? livePath : path;
             if (v == null || p == null || blurred == null) return;
-            v.getLocationOnScreen(loc);
-            dst.set(-loc[0], -loc[1], screenW - loc[0], screenH - loc[1]);
+            int w = v.getWidth(), h = v.getHeight();
+            if (w >= screenW * 0.8f && h >= screenH * 0.8f) {
+                // container covers the whole wallpaper area (also true in the scaled editor preview)
+                dst.set(0, 0, w, h);
+            } else {
+                v.getLocationOnScreen(loc);
+                dst.set(-loc[0], -loc[1], screenW - loc[0], screenH - loc[1]);
+            }
             bmpPaint.setAlpha(alpha * glassAlphaPct / 100);
             tint.setAlpha(tintAlpha * alpha / 255);
             canvas.save();
