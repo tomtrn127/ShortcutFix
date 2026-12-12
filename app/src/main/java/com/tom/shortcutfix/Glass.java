@@ -255,8 +255,10 @@ final class Glass {
             ViewParent par = c.getParent();
             if (!(par instanceof ViewGroup) || !((ViewGroup) par).isShown()) return;
             Path out = new Path();
-            long sig = collect((ViewGroup) par, c, out, 0f, 0f,
-                    c.getLeft() + c.getTranslationX(), c.getTop() + c.getTranslationY());
+            ViewGroup root = (ViewGroup) par;
+            Matrix inv = new Matrix();
+            if (!chain(c, root).invert(inv)) inv = new Matrix();
+            long sig = collect(root, c, root, inv, out);
             if (out.isEmpty()) return;
             livePath = out;
             if (sig != lastSig) {
@@ -265,11 +267,26 @@ final class Glass {
             }
         }
 
-        /**
-         * ox/oy: position of v inside the clock view (its own layout units, no screen scaling),
-         * cx/cy: position of our container inside the same view.
-         */
-        private long collect(View v, View container, Path out, float ox, float oy, float cx, float cy) {
+        /** Transform taking v's local coordinates into root's local coordinates (position, scale, translation). */
+        private static Matrix chain(View v, View root) {
+            Matrix m = new Matrix();
+            View cur = v;
+            while (cur != null && cur != root) {
+                m.postConcat(cur.getMatrix());
+                ViewParent p = cur.getParent();
+                float sx = 0f, sy = 0f;
+                if (p instanceof View) {
+                    sx = ((View) p).getScrollX();
+                    sy = ((View) p).getScrollY();
+                }
+                m.postTranslate(cur.getLeft() - sx, cur.getTop() - sy);
+                cur = (p instanceof View) ? (View) p : null;
+            }
+            return m;
+        }
+
+        /** Adds every digit/date outline, mapped into our container's local coordinates. */
+        private long collect(View v, View container, ViewGroup root, Matrix inv, Path out) {
             if (v == container || v.getVisibility() != View.VISIBLE) return 0;
             long sig = 0;
             Method m = pathMethod(v.getClass());
@@ -277,10 +294,14 @@ final class Glass {
                 try {
                     Path p = (Path) m.invoke(v);
                     if (p != null && !p.isEmpty()) {
-                        out.addPath(p, ox - cx, oy - cy);
+                        Matrix t = chain(v, root);
+                        t.postConcat(inv);
+                        out.addPath(p, t);
+                        float[] vals = new float[9];
+                        t.getValues(vals);
+                        for (float f : vals) sig = sig * 31 + Float.floatToIntBits(f);
                         RectF b = new RectF();
                         p.computeBounds(b, true);
-                        sig = sig * 31 + Float.floatToIntBits(ox) * 7 + Float.floatToIntBits(oy);
                         sig = sig * 31 + Float.floatToIntBits(b.width()) + Float.floatToIntBits(b.height());
                         if (v instanceof TextView) sig = sig * 31 + ((TextView) v).getText().toString().hashCode();
                     }
@@ -288,10 +309,7 @@ final class Glass {
             } else if (v instanceof ViewGroup) {
                 ViewGroup g = (ViewGroup) v;
                 for (int i = 0; i < g.getChildCount(); i++) {
-                    View ch = g.getChildAt(i);
-                    sig = sig * 31 + collect(ch, container, out,
-                            ox + ch.getLeft() + ch.getTranslationX() - g.getScrollX(),
-                            oy + ch.getTop() + ch.getTranslationY() - g.getScrollY(), cx, cy);
+                    sig = sig * 31 + collect(g.getChildAt(i), container, root, inv, out);
                 }
             }
             return sig;
